@@ -48,6 +48,7 @@ package org.eclipse.jdt.internal.compiler.ast;
 import static org.eclipse.jdt.internal.compiler.ast.ExpressionContext.INVOCATION_CONTEXT;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -884,7 +885,7 @@ public class LambdaExpression extends FunctionalExpression implements IPolyExpre
 
 		LambdaExpression copy = null;
 		try {
-			copy = cachedResolvedCopy(targetType, argumentsTypeElided(), false, skope); // if argument types are elided, we don't care for result expressions against *this* target, any valid target is OK.
+			copy = cachedResolvedCopy(targetType, argumentsTypeElided(), false, skope, skope.isInOverloadDisambiguation()); // if argument types are elided, we don't care for result expressions against *this* target, any valid target is OK.
 		} catch (CopyFailureException cfe) {
 			if (this.assistNode)
 				return CompatibilityResult.COMPATIBLE; // can't type check result expressions, just say yes.
@@ -938,7 +939,7 @@ public class LambdaExpression extends FunctionalExpression implements IPolyExpre
 		private static final long serialVersionUID = 1L;
 	}
 
-	private LambdaExpression cachedResolvedCopy(TypeBinding targetType, boolean anyTargetOk, boolean requireExceptionAnalysis, Scope outerScope) {
+	private LambdaExpression cachedResolvedCopy(TypeBinding targetType, boolean anyTargetOk, boolean requireExceptionAnalysis, Scope outerScope, boolean inOverloadDisambiguation) {
 		if (this.committed && outerScope instanceof BlockScope) {
 			this.enclosingScope = (BlockScope) outerScope;
 			// trust the result of any previous shape analysis:
@@ -974,7 +975,8 @@ public class LambdaExpression extends FunctionalExpression implements IPolyExpre
 		IErrorHandlingPolicy oldPolicy = this.enclosingScope.problemReporter().switchErrorHandlingPolicy(silentErrorHandlingPolicy);
 		try {
 			if (copy == null) {
-				copy = copy();
+				boolean improperParam = Arrays.stream(sam.parameters).anyMatch(t -> !t.isProperType(true));
+				copy = copy(improperParam || inOverloadDisambiguation);
 				if (copy == null)
 					throw new CopyFailureException();
 				if (InferenceContext18.DEBUG) {
@@ -1018,7 +1020,7 @@ public class LambdaExpression extends FunctionalExpression implements IPolyExpre
 	public LambdaExpression resolveExpressionExpecting(TypeBinding targetType, Scope skope) {
 		LambdaExpression copy = null;
 		try {
-			copy = cachedResolvedCopy(targetType, false, true, null /* to be safe we signal: not yet committed */);
+			copy = cachedResolvedCopy(targetType, false, true, null /* to be safe we signal: not yet committed */, skope.isInOverloadDisambiguation());
 		} catch (CopyFailureException cfe) {
 			return null;
 		}
@@ -1071,7 +1073,7 @@ public class LambdaExpression extends FunctionalExpression implements IPolyExpre
 
 		LambdaExpression copy;
 		try {
-			copy = cachedResolvedCopy(s, true /* any resolved copy is good */, false, null /*not yet committed*/); // we expect a cached copy - otherwise control won't reach here.
+			copy = cachedResolvedCopy(s, true /* any resolved copy is good */, false, null /*not yet committed*/, skope.isInOverloadDisambiguation()); // we expect a cached copy - otherwise control won't reach here.
 		} catch (CopyFailureException cfe) {
 			if (this.assistNode)
 				return false;
@@ -1114,7 +1116,7 @@ public class LambdaExpression extends FunctionalExpression implements IPolyExpre
 	/**
 	 * @return a virgin copy of `this' by reparsing the stashed textual form.
 	 */
-	LambdaExpression copy() {
+	LambdaExpression copy(boolean nonFinalSituation) {
 		final Parser parser = new Parser(this.enclosingScope.problemReporter(), false);
 		char [] source = new char [this.sourceEnd+1];
 		System.arraycopy(this.text, 0, source, this.sourceStart, this.sourceEnd - this.sourceStart + 1);
@@ -1124,7 +1126,7 @@ public class LambdaExpression extends FunctionalExpression implements IPolyExpre
 		if (copy != null) { // ==> syntax errors == null
 			if (copy.sourceStart != this.sourceStart || copy.sourceEnd != this.sourceEnd)
 				return null; // something wrong
-			shareInferenceCaches(copy);
+			shareInferenceCaches(copy, nonFinalSituation);
 			copy.assistNode = this.assistNode;
 			copy.enclosingScope = this.enclosingScope;
 			copy.text = this.text; // discard redundant textual copy
@@ -1132,7 +1134,7 @@ public class LambdaExpression extends FunctionalExpression implements IPolyExpre
 		return copy;
 	}
 
-	private void shareInferenceCaches(LambdaExpression copy) {
+	private void shareInferenceCaches(LambdaExpression copy, boolean nonFinalSituation) {
 		// A speculative copy can contain nested lambdas. Link each collected lambda to its
 		// original lambda and share the per-target inference cache.
 		// A cache entry is a resolved lambda copy and owns its parameter bindings. Nested
@@ -1140,8 +1142,8 @@ public class LambdaExpression extends FunctionalExpression implements IPolyExpre
 		// below a lambda with parameters. Caches below that point stay local to the
 		// enclosing copy.
 		// Both traversals start at the root and visit nested lambdas in source order.
-		List<LambdaExpression> sourceLambdas = collectLambdas(this);
-		List<LambdaExpression> copiedLambdas = collectLambdas(copy);
+		List<LambdaExpression> sourceLambdas = collectLambdas(this, nonFinalSituation);
+		List<LambdaExpression> copiedLambdas = collectLambdas(copy, nonFinalSituation);
 		if (sourceLambdas.size() != copiedLambdas.size())
 			throw new CopyFailureException();
 		for (int i = 0; i < sourceLambdas.size(); i++) {
@@ -1158,13 +1160,15 @@ public class LambdaExpression extends FunctionalExpression implements IPolyExpre
 		}
 	}
 
-	private static List<LambdaExpression> collectLambdas(LambdaExpression root) {
+	private static List<LambdaExpression> collectLambdas(LambdaExpression root, boolean nonFinalSituation) {
 		List<LambdaExpression> lambdas = new ArrayList<>();
 		root.traverse(new ASTVisitor() {
 			@Override
 			public boolean visit(LambdaExpression lambda, BlockScope skope) {
 				lambdas.add(lambda);
-				return lambda.arguments.length == 0; // nested lambdas may use these parameters
+				if (nonFinalSituation)
+					return lambda.arguments.length == 0; // nested lambdas may use these parameters
+				return true;
 			}
 		}, root.enclosingScope);
 		return lambdas;

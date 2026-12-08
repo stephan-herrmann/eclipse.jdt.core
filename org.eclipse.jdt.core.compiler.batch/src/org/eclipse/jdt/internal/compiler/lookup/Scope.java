@@ -158,6 +158,15 @@ public abstract class Scope {
 
 	private /* @Nullable */ ArrayList<NullDefaultRange> nullDefaultRanges;
 
+	private boolean inOverloadDisambiguation;
+	public boolean isInOverloadDisambiguation() {
+		if (this.inOverloadDisambiguation)
+			return true;
+		if (this.parent != null)
+			return this.parent.isInOverloadDisambiguation();
+		return false;
+	}
+
 	protected Scope(int kind, Scope parent) {
 		this.kind = kind;
 		this.parent = parent;
@@ -1750,25 +1759,31 @@ public abstract class Scope {
 			found = withoutOverriddenMethods(found, verifier);
 			foundSize = found.size;
 			// argument type compatibility check
-			for (int i = 0; i < foundSize; i++) {
-				MethodBinding methodBinding = (MethodBinding) found.elementAt(i);
-				MethodBinding compatibleMethod = computeCompatibleMethod(methodBinding, argumentTypes, invocationSite);
-				if (compatibleMethod != null) {
-					if (compatibleMethod.isValidBinding() || compatibleMethod.problemId() == ProblemReasons.InvocationTypeInferenceFailure) {
-						// we need to accept methods with InvocationTypeInferenceFailure, because logically overload resolution happens *before* invocation type inference
-						if (foundSize == 1 && compatibleMethod.canBeSeenBy(receiverType, invocationSite, this)) {
-							// return the single visible match now
-							return findDefaultAbstractMethod(receiverType, selector, argumentTypes, invocationSite, classHierarchyStart, found, new MethodBinding [] {compatibleMethod});
+			boolean save = this.inOverloadDisambiguation;
+			this.inOverloadDisambiguation = foundSize > 1;
+			try {
+				for (int i = 0; i < foundSize; i++) {
+					MethodBinding methodBinding = (MethodBinding) found.elementAt(i);
+					MethodBinding compatibleMethod = computeCompatibleMethod(methodBinding, argumentTypes, invocationSite);
+					if (compatibleMethod != null) {
+						if (compatibleMethod.isValidBinding() || compatibleMethod.problemId() == ProblemReasons.InvocationTypeInferenceFailure) {
+							// we need to accept methods with InvocationTypeInferenceFailure, because logically overload resolution happens *before* invocation type inference
+							if (foundSize == 1 && compatibleMethod.canBeSeenBy(receiverType, invocationSite, this)) {
+								// return the single visible match now
+								return findDefaultAbstractMethod(receiverType, selector, argumentTypes, invocationSite, classHierarchyStart, found, new MethodBinding [] {compatibleMethod});
+							}
+							if (candidatesCount == 0)
+								candidates = new MethodBinding[foundSize];
+							candidates[candidatesCount++] = compatibleMethod;
+						} else if (compatibleMethod.problemId() == ProblemReasons.MissingTypeInSignature) {
+							return compatibleMethod; // use this method for error message to give a hint about the missing type
+						} else if (problemMethod == null) {
+							problemMethod = compatibleMethod;
 						}
-						if (candidatesCount == 0)
-							candidates = new MethodBinding[foundSize];
-						candidates[candidatesCount++] = compatibleMethod;
-					} else if (compatibleMethod.problemId() == ProblemReasons.MissingTypeInSignature) {
-						return compatibleMethod; // use this method for error message to give a hint about the missing type
-					} else if (problemMethod == null) {
-						problemMethod = compatibleMethod;
 					}
 				}
+			} finally {
+				this.inOverloadDisambiguation = save;
 			}
 		}
 
