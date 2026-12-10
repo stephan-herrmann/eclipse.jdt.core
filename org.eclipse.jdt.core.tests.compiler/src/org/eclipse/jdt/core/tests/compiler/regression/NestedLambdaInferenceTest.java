@@ -94,6 +94,52 @@ public class NestedLambdaInferenceTest extends AbstractRegressionTest {
 		"left7!");
 	}
 
+	// https://github.com/eclipse-jdt/eclipse.jdt.core/pull/5882
+	public void testNestedLambdaInOverloadedMethod() {
+		this.runConformTest(new String[] {
+			"X.java",
+			"""
+			import java.util.function.Function;
+			import java.util.function.Supplier;
+			public class X {
+			    static <R> R get(Supplier<R> s) { return s.get(); }
+			    static <R> R pick(Function<Integer, R> f, Integer tag) { return f.apply(42); }
+			    static <R> R pick(Function<String, R> f, int tag) { return f.apply("ok"); }
+			    public static void main(String[] args) {
+			        String value = pick(x -> get(() -> x), 1);
+			        System.out.print(value);
+			    }
+			}
+			"""
+		},
+		"ok");
+	}
+
+	public void testNestedLambdaInLocalGenericMethodAcrossOverloads() {
+		this.runConformTest(new String[] {
+			"X.java",
+			"""
+			import java.util.function.Function;
+			import java.util.function.Supplier;
+			public class X {
+			    static <R> R get(Supplier<R> s) { return s.get(); }
+			    static <R> R pick(Function<String, R> f, Integer tag) { return f.apply("wrong"); }
+			    static <R> R pick(Function<String, R> f, int tag) { return f.apply("ok"); }
+			    public static void main(String[] args) {
+			        String value = pick(x -> {
+			            class Local {
+			                <T> T id(T t) { return get(() -> t); }
+			            }
+			            return new Local().id(x);
+			        }, 1);
+			        System.out.print(value);
+			    }
+			}
+			"""
+		},
+		"ok");
+	}
+
 	private void runNestedLambdaTest(String className, String overloads) {
 		this.runConformTest(new String[] {
 			className + ".java",
