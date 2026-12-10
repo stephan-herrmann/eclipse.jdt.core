@@ -140,6 +140,147 @@ public class NestedLambdaInferenceTest extends AbstractRegressionTest {
 		"ok");
 	}
 
+	// https://github.com/eclipse-jdt/eclipse.jdt.core/pull/5882
+	public void testNestedLambdaInOverloadedConstructor() {
+		this.runConformTest(new String[] {
+			"X.java",
+			"""
+			import java.util.function.Function;
+			import java.util.function.Supplier;
+			public class X {
+			    final Object value;
+			    <R> X(Function<Integer, R> f, Integer tag) { this.value = f.apply(42); }
+			    <R> X(Function<String, R> f, int tag) { this.value = f.apply("ok"); }
+			    static <R> R get(Supplier<R> s) { return s.get(); }
+			    public static void main(String[] args) {
+			        System.out.print(new X(x -> get(() -> x), 1).value);
+			    }
+			}
+			"""
+		},
+		"ok");
+	}
+
+	public void testNestedLambdaInOverloadedDiamondConstructor() {
+		this.runConformTest(new String[] {
+			"X.java",
+			"""
+			import java.util.function.Function;
+			import java.util.function.Supplier;
+			public class X {
+			    static class Box<R> {
+			        final R value;
+			        Box(Function<Integer, R> f, Integer tag) { this.value = f.apply(42); }
+			        Box(Function<String, R> f, int tag) { this.value = f.apply("ok"); }
+			    }
+			    static <R> R get(Supplier<R> s) { return s.get(); }
+			    public static void main(String[] args) {
+			        Box<String> box = new Box<>(x -> get(() -> x), 1);
+			        System.out.print(box.value);
+			    }
+			}
+			"""
+		},
+		"ok");
+	}
+
+	public void testNestedLambdaAcrossStaticImports() {
+		this.runConformTest(new String[] {
+			"p/X.java",
+			"""
+			package p;
+			import static p.A.pick;
+			import static p.B.pick;
+			import java.util.function.Function;
+			import java.util.function.Supplier;
+			public class X {
+			    static <R> R get(Supplier<R> s) { return s.get(); }
+			    public static void main(String[] args) {
+			        String value = pick(x -> get(() -> x), 1);
+			        System.out.print(value);
+			    }
+			}
+			class A {
+			    static <R> R pick(Function<Integer, R> f, Integer tag) { return f.apply(42); }
+			}
+			class B {
+			    static <R> R pick(Function<String, R> f, int tag) { return f.apply("ok"); }
+			}
+			"""
+		},
+		"ok");
+	}
+
+	public void testNestedLambdaAcrossInheritedOverloads() {
+		this.runConformTest(new String[] {
+			"X.java",
+			"""
+			import java.util.function.Function;
+			import java.util.function.Supplier;
+			public class X implements A, B {
+			    static <R> R get(Supplier<R> s) { return s.get(); }
+			    public static void main(String[] args) {
+			        String value = new X().pick(x -> get(() -> x), 1);
+			        System.out.print(value);
+			    }
+			}
+			interface A {
+			    default <R> R pick(Function<Integer, R> f, Integer tag) { return f.apply(42); }
+			}
+			interface B {
+			    default <R> R pick(Function<String, R> f, int tag) { return f.apply("ok"); }
+			}
+			"""
+		},
+		"ok");
+	}
+
+	public void testNestedLambdaInLocalGenericMethod() {
+		this.runConformTest(new String[] {
+			"X.java",
+			"""
+			import java.util.function.Function;
+			import java.util.function.Supplier;
+			public class X {
+			    static <R> R get(Supplier<R> s) { return s.get(); }
+			    static <R> R pick(Function<String, R> f) { return f.apply("ok"); }
+			    public static void main(String[] args) {
+			        String value = pick(x -> {
+			            class Local {
+			                <T> T id(T t) { return get(() -> t); }
+			            }
+			            return new Local().id(x);
+			        });
+			        System.out.print(value);
+			    }
+			}
+			"""
+		},
+		"ok");
+	}
+
+	public void testNestedLambdaReturningLocalClass() {
+		this.runConformTest(new String[] {
+			"X.java",
+			"""
+			import java.util.function.Function;
+			import java.util.function.Supplier;
+			public class X {
+			    static <R> R get(Supplier<R> s) { return s.get(); }
+			    static <R> R pick(Function<String, R> f) { return f.apply("ok"); }
+			    public static void main(String[] args) {
+			        String value = pick(x -> {
+			            class Local { String value() { return x; } }
+			            return get(() -> new Local()).value();
+			        });
+			        System.out.print(value);
+			    }
+			}
+			"""
+		},
+		"ok");
+	}
+
 	private void runNestedLambdaTest(String className, String overloads) {
 		this.runConformTest(new String[] {
 			className + ".java",
